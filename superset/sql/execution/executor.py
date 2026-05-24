@@ -524,6 +524,12 @@ class SQLExecutor:
         # Use consistent execution path for all queries
         with self.database.get_raw_connection(catalog=catalog, schema=schema) as conn:
             with contextlib.closing(conn.cursor()) as cursor:
+                # Defense-in-depth: enforce read-only at the database level
+                # when DML is not allowed. This catches any bypass vectors
+                # that the application-level SQL parser might miss.
+                if not self.database.allow_dml:
+                    self._set_readonly_transaction(cursor)
+
                 execution_results = execute_sql_with_cursor(
                     database=self.database,
                     cursor=cursor,
@@ -566,6 +572,29 @@ class SQLExecutor:
                     results_list.append(stmt_result)
 
         return results_list
+
+    # Engines that support SET TRANSACTION READ ONLY
+    _READ_ONLY_ENGINES = {"postgresql", "presto", "trino", "mysql"}
+
+    def _set_readonly_transaction(self, cursor: Any) -> None:
+        """
+        Set the transaction to read-only mode at the database level.
+
+        This provides defense-in-depth against SQL parser bypass vectors by
+        having the database itself enforce read-only semantics.
+
+        :param cursor: Database cursor
+        """
+        engine = self.database.db_engine_spec.engine
+        if engine in self._READ_ONLY_ENGINES:
+            try:
+                cursor.execute("SET TRANSACTION READ ONLY")
+            except Exception:
+                logger.warning(
+                    "Failed to set read-only transaction for engine %s",
+                    engine,
+                    exc_info=True,
+                )
 
     def _log_query(
         self,

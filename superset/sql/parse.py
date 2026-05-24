@@ -690,16 +690,31 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             exp.Drop,
             exp.TruncateTable,
             exp.Alter,
+            exp.Grant,
         )
 
         for node_type in mutating_nodes:
             if self._parsed.find(node_type):
                 return True
 
+        # COPY FROM imports data (mutating); COPY TO exports data (read-only).
+        # sqlglot parses COPY as exp.Copy with kind=True for FROM, kind=False
+        # for TO.
+        if isinstance(self._parsed, exp.Copy) and self._parsed.args.get("kind"):
+            return True
+
+        # REVOKE modifies privileges
+        if isinstance(self._parsed, exp.Revoke):
+            return True
+
         # depending on the dialect (Oracle, MS SQL) the `ALTER` is parsed as a
         # command, not an expression - check at root level
         if isinstance(self._parsed, exp.Command) and self._parsed.name == "ALTER":
             return True  # pragma: no cover
+
+        # CALL invokes stored procedures that may modify data
+        if isinstance(self._parsed, exp.Command) and self._parsed.name == "CALL":
+            return True
 
         if (
             self._dialect == Dialects.POSTGRES

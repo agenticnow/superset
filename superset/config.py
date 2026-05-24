@@ -1781,6 +1781,16 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
         "table_to_xml_and_xmlschema",
         "query_to_xml_and_xmlschema",
         "table_to_xmlschema",
+        # Functions that can modify data via side effects
+        "dblink",
+        "dblink_exec",
+        "dblink_connect",
+        # Large object functions that can read/write server-side files
+        "lo_import",
+        "lo_export",
+        "lo_unlink",
+        # Server-side program execution
+        "pg_execute_server_program",
         # Other potentially dangerous functions
         "pg_sleep",
         "pg_terminate_backend",

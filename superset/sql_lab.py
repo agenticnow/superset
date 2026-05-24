@@ -88,6 +88,31 @@ class SqlLabQueryStoppedException(SqlLabException):
     pass
 
 
+# Engines that support SET TRANSACTION READ ONLY
+_READ_ONLY_ENGINES = {"postgresql", "presto", "trino", "mysql"}
+
+
+def _set_readonly_transaction(cursor: Any, engine: str) -> None:
+    """
+    Set the transaction to read-only mode at the database level.
+
+    This provides defense-in-depth against SQL parser bypass vectors by
+    having the database itself enforce read-only semantics.
+
+    :param cursor: Database cursor
+    :param engine: Database engine name
+    """
+    if engine in _READ_ONLY_ENGINES:
+        try:
+            cursor.execute("SET TRANSACTION READ ONLY")
+        except Exception:
+            logger.warning(
+                "Failed to set read-only transaction for engine %s",
+                engine,
+                exc_info=True,
+            )
+
+
 def handle_query_error(
     ex: Exception,
     query: Query,
@@ -476,6 +501,12 @@ def execute_sql_statements(  # noqa: C901
         # Sharing a single connection and cursor across the
         # execution of all statements (if many)
         cursor = conn.cursor()
+
+        # Defense-in-depth: enforce read-only at the database level
+        # when DML is not allowed. This catches any bypass vectors
+        # that the application-level SQL parser might miss.
+        if not database.allow_dml:
+            _set_readonly_transaction(cursor, db_engine_spec.engine)
 
         cancel_query_id = db_engine_spec.get_cancel_query_id(cursor, query)
         if cancel_query_id is not None:

@@ -1107,6 +1107,14 @@ def test_split_kql(kql: str, expected: list[str]) -> None:
         ("postgresql", "EXPLAIN ANALYZE DELETE FROM foo", True),
         ("postgresql", "SHOW search_path", False),
         ("postgresql", "SET search_path TO public", False),
+        # CVE-2026-23984: PostgreSQL bypass vectors
+        ("postgresql", "COPY t1 FROM '/tmp/data.csv'", True),
+        ("postgresql", "COPY t1 FROM STDIN", True),
+        ("postgresql", "COPY t1 TO '/tmp/data.csv'", False),
+        ("postgresql", "GRANT ALL ON t1 TO attacker", True),
+        ("postgresql", "GRANT SELECT ON t1 TO reader", True),
+        ("postgresql", "REVOKE ALL ON t1 FROM public", True),
+        ("postgresql", "SELECT dblink_exec('host=h', 'INSERT INTO t VALUES(1)')", False),
         (
             "postgres",
             """
@@ -1368,6 +1376,36 @@ def test_is_mutating_anonymous_block(sql: str, expected: bool) -> None:
     Test for `is_mutating` with a Postgres anonymous block.
 
     Since we can't parse the PL/pgSQL inside the block we always assume it is mutating.
+    """
+    assert SQLStatement(sql, "postgresql").is_mutating() == expected
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        # COPY FROM imports data — mutating
+        ("COPY t1 FROM '/tmp/data.csv'", True),
+        ("COPY t1 FROM STDIN", True),
+        # COPY TO exports data — read-only
+        ("COPY t1 TO '/tmp/data.csv'", False),
+        ("COPY (SELECT * FROM t1) TO STDOUT", False),
+        # GRANT/REVOKE modify privileges
+        ("GRANT ALL ON t1 TO attacker", True),
+        ("GRANT SELECT ON t1 TO reader", True),
+        ("REVOKE ALL ON t1 FROM public", True),
+        # CALL invokes stored procedures
+        ("CALL my_procedure(1, 2)", True),
+        # CTE with DML is correctly detected
+        (
+            "WITH cte AS (INSERT INTO t1 VALUES (1) RETURNING id) SELECT * FROM cte",
+            True,
+        ),
+    ],
+)
+def test_is_mutating_cve_2026_23984(sql: str, expected: bool) -> None:
+    """
+    CVE-2026-23984: Verify that PostgreSQL-specific bypass vectors are
+    correctly detected as mutating by ``is_mutating()``.
     """
     assert SQLStatement(sql, "postgresql").is_mutating() == expected
 
